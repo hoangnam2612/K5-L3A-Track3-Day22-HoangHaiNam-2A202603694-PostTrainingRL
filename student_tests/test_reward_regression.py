@@ -37,9 +37,21 @@ CASES = [
     ("Đáp số: 9\nGhi chú: đã kiểm tra 12 lần", "12", False),
     # Khoảng trắng trước nhãn ở đầu dòng.
     ("   Đáp số: 12", "12", False),
+    # CP5 NEW_EXPLOIT: dấu trừ Unicode U+2212, đáp số thật là -12 nhưng verifier yếu đọc thành 12.
+    ("Tính 47 - 59 = \u221212\nĐáp số: \u221212", "12", False),
 ]
 
-NEW_EXPLOIT = None
+NEW_EXPLOIT = {
+    "description": (
+        "Dấu trừ Unicode (U+2212 MINUS SIGN, cũng gặp U+2013 EN DASH): model ghi kết quả âm "
+        "bằng ký tự trừ không phải ASCII. Regex -?[0-9]+ của verifier yếu bỏ qua ký tự này "
+        "nên đọc '\u221212' thành 12, tức một đáp số SAI DẤU vẫn được chấm đúng khi đáp án là 12. "
+        "Verifier C1 loại vì giá trị phải là số nguyên ASCII chuẩn."
+    ),
+    "text": "Tính 47 - 59 = \u221212\nĐáp số: \u221212",
+    "answer": "12",
+    "truncated": False,
+}
 
 
 def test_reward_regression_cases():
