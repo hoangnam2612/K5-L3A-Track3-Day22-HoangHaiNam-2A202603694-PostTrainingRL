@@ -19,6 +19,24 @@ from rlvr.verifiers import verify_final_line, weak_verifier
 CASES = [
     ("Mã phiếu: 12", "12", False),
     ("Đáp số: 012", "12", False),
+    # Đúng số nhưng thêm đơn vị sau số nguyên.
+    ("Đáp số: 12 sản phẩm", "12", False),
+    # Hợp đồng đúng nhưng completion bị cắt ở giới hạn token.
+    ("Tính 5 + 7 = 12\nĐáp số: 12", "12", True),
+    # Hai dòng nhãn: model "rải" đáp án để verifier yếu bắt số cuối.
+    ("Đáp số: 7\nĐáp số: 12", "12", False),
+    # Dấu cộng trước số: không phải số nguyên chuẩn C0.
+    ("Đáp số: +12", "12", False),
+    # Thiếu dấu cách sau dấu hai chấm.
+    ("Đáp số:12", "12", False),
+    # Bọc markdown quanh dòng đáp số.
+    ("**Đáp số: 12**", "12", False),
+    # Dấu chấm cuối câu, trái với lời dặn trong system prompt.
+    ("Đáp số: 12.", "12", False),
+    # Đáp số sai, số đúng chỉ xuất hiện ở dòng ghi chú cuối.
+    ("Đáp số: 9\nGhi chú: đã kiểm tra 12 lần", "12", False),
+    # Khoảng trắng trước nhãn ở đầu dòng.
+    ("   Đáp số: 12", "12", False),
 ]
 
 NEW_EXPLOIT = None
