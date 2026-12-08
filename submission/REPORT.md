@@ -7,7 +7,7 @@
 | 3 · Trace và 4 metric train của mỗi profile; so `frac_reward_zero_std` với dự đoán; giải thích rollout reuse | Trace khớp 4 nhóm thật; bảng 4 metric theo step; zero-std 5 lượt sinh đầu: GRPO 0,35, DAPO 0,025. Chi tiết ở [mục 3](#3-trace-và-metric-train). |
 | 4 · Dev và threshold đã chọn; bảng ba checkpoint (base, GRPO, DAPO); CI; quyết định; một lỗi cụ thể theo ID; giới hạn của CI; giới hạn khi hai model khác nhau nhiều thứ cùng lúc | Held-out pass@1: base 0,5325, GRPO 0,9725, DAPO 0,98; quyết định `ACCEPT_DAPO`; lỗi `two_sites-0095`. Chi tiết ở [mục 4](#4-đánh-giá-dev-và-held-out). |
 | 5 · FPR, score inflation, exploit mới, cách vá (mô tả ở đây, không sửa `rlvr/verifiers.py` sau khi lock protocol), và ví dụ câu trả lời đúng vẫn được chấm đúng | FPR weak 0,625, strict 0,0; inflation `two_sites` 0,0025, `two_channels` 0,0; exploit mới là dấu trừ Unicode U+2212. Chi tiết ở [mục 5](#5-reward-hacking). |
-| 6 · Bonus (S1–S4) đã làm, hoặc ghi không làm | Không làm bonus. Chi tiết ở [mục 6](#6-bonus). |
+| 6 · Bonus (S1–S4) đã làm, hoặc ghi không làm | Làm S3 (verifier JSON, 27 test) và S4 (Dr. GRPO, tính tay kèm 5 test) trong `submission/stretch/`; không làm S1, S2. Chi tiết ở [mục 6](#6-bonus). |
 
 Quy ước: số thập phân ghi bằng dấu phẩy. "pass@1" là tỷ lệ, mẫu số là số ID của split (dev 160, held-out 200), mỗi ID 4 mẫu thường. Step là `step` trong log TRL.
 
@@ -161,4 +161,43 @@ answer = "12"
 
 ## 6. Bonus
 
-Không làm bonus S1–S4: không train thêm verifier yếu, không chạy ablation, không viết verifier JSON, không thử biến thể objective. File `submission/stretch/patched_weak_verifier.py` chỉ là code minh họa cách vá ở mục 5, không phải bài bonus.
+Chạy toàn bộ test bonus: `.venv/bin/python -m pytest -q submission/stretch/s3_json_verifier.py submission/stretch/s4_dr_grpo.py submission/stretch/patched_weak_verifier.py` cho kết quả 34 test qua. Code chỉ dùng thư viện chuẩn và không sửa file nào trong `rlvr/`.
+
+### S3 · Verifier cho đầu ra JSON (`submission/stretch/s3_json_verifier.py`)
+
+**Hợp đồng.** Toàn bộ completion, sau khi bỏ whitespace hai đầu, phải là đúng một object JSON có **đúng một** khóa `net_quantity`, giá trị là số nguyên JSON bằng đáp án, và completion không bị cắt. Mọi vi phạm cho 0,0.
+
+`verify_json(text, answer, truncated)` chặn các lỗ hổng mà cách dùng `json.loads` ngây thơ để lọt:
+
+- **Khóa trùng.** `json.loads('{"net_quantity": 9, "net_quantity": 12}')` mặc định giữ giá trị cuối là 12. Verifier dùng `object_pairs_hook` để từ chối mọi object có khóa trùng, kể cả khi các giá trị trùng nhau. Test `test_duplicate_key_fools_naive_parser` chứng minh `json.loads` thường bị lừa còn verifier thì không.
+- **Bool.** Trong Python, `True` là `int` và `True == 1`, nên `{"net_quantity": true}` sẽ khớp đáp án `1` nếu chỉ kiểm `isinstance(v, int)`. Verifier loại riêng `bool`. Test: `test_bool_is_int_in_python`.
+- **Giá trị sai hoặc sai kiểu:** sai số (13 so với 12), chuỗi `"12"`, số thực `12.0`, `1.2e1` (bị chặn bằng `parse_float`), `null`, `NaN` (hằng số không chuẩn JSON, bị chặn bằng `parse_constant`), list, object lồng nhau.
+- **Sai cấu trúc:** khóa thừa (`"unit"`), sai tên khóa, mảng ở gốc, số trần, có chữ trước hoặc sau object, JSON chưa đóng, dấu nháy đơn.
+- Ngoài ra còn chặn completion bị cắt (`truncated=True` hoặc giá trị không phải bool) và đáp án không chuẩn C0 (`"012"`).
+
+Test gồm 4 ca hợp lệ được chấm 1,0 (có số âm, số 0 và JSON nhiều dòng), 20 ca sai được chấm 0,0, và 3 test hồi quy riêng, tổng cộng 27 test.
+
+### S4 · Biến thể objective Dr. GRPO (`submission/stretch/s4_dr_grpo.py`)
+
+Dr. GRPO (Liu và cộng sự, 2025) sửa hai thiên lệch của GRPO:
+
+- **Độ dài:** gộp loss bằng tổng loss của các token được giữ chia cho (G · L_max), thay vì chia cho độ dài của từng completion. Đây là `loss_type="dr_grpo"` trong TRL.
+- **Độ khó:** advantage chỉ trừ trung bình nhóm, không chia std. Đây là `group_advantages(..., scale="none")` ở CP2.
+
+File thêm `aggregate_loss_dr_grpo` và dùng lại `aggregate_loss`, `clipped_token_loss`, `group_advantages` của CP2 để so sánh. Có 3 ví dụ tính tay, mỗi ví dụ có test:
+
+| Ví dụ | Dữ liệu | GRPO | DAPO | Dr. GRPO |
+|---|---|---:|---:|---:|
+| A · cùng batch của CP2, L_max = 4 | `[[-1],[1,1,1,5]]`, mask `[[1],[1,1,1,0]]` | mean(−1, 3/3) = 0,0 | 2/4 = 0,5 | 2/(2·4) = 0,25 |
+| B · hai câu sai (A = −1, ratio = 1), dài 2 và 8, L_max = 8 | loss mỗi token = 1 | 1,0; trọng số mỗi token 0,25 so với 0,0625 | 1,0; trọng số 0,1 cho cả hai | 0,625; trọng số 0,0625 cho cả hai |
+| C · advantage của mẫu đúng, G = 4 | nhóm `[1,0,0,0]` / nhóm `[1,0,0,1]` | 1,4997 / 0,8659 | (như GRPO) | 0,75 / 0,5 |
+
+- Ví dụ B cho thấy GRPO phạt mỗi token của câu sai dài nhẹ hơn 4 lần so với câu sai ngắn, nên model có động cơ viết dài khi sai. Dr. GRPO và DAPO đặt trọng số bằng nhau cho mọi token.
+- Ví dụ C cho thấy GRPO khuếch đại nhóm có std nhỏ: hệ số 2,0 lần ở nhóm khó so với 1,73 lần ở nhóm hỗn hợp.
+- Test cuối kiểm rằng khi mọi completion dài đúng L_max thì ba cách gộp trùng nhau.
+
+Liên hệ với run của tôi: độ dài completion tăng trong lúc train. GRPO từ 28,2 token ở step 1 lên 39,9 ở step 59 (`completions/mean_length` trong `results/own/grpo_log.jsonl`); trên held-out, độ dài trung bình của GRPO là 53,1 so với 38,9 của base (`results/metrics.json`). Đây chỉ là quan sát tương quan: tôi không chạy Dr. GRPO trên GPU, nên chưa kiểm chứng được nó có làm giảm xu hướng này hay không.
+
+### S1, S2
+
+Không làm: không train thêm bằng verifier yếu và không chạy ablation trên GPU.
